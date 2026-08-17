@@ -12,14 +12,14 @@
 #   ./publish.sh [--dry-run]
 #
 # Prerequisites:
-#   - maquisard-chamade-dev at /srv/apps/maquisard-chamade-dev
+#   - chamade-maquisard at /srv/apps/chamade-maquisard
 #   - chamade at /srv/apps/chamade
 #   - SSH key ~/.ssh/github_nctalk (GitHub deploy key; migré depuis Codeberg 2026-07-04)
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-MQSR_SRC="/srv/apps/maquisard-chamade-dev/services/nextcloudtalk"
+MQSR_SRC="/srv/apps/chamade-maquisard/services/nextcloudtalk"
 CHAMADE_DIR="/srv/apps/chamade"
 DRY_RUN=false
 
