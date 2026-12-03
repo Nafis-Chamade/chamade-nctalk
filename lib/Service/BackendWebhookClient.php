@@ -52,14 +52,17 @@ class BackendWebhookClient {
             return;
         }
 
+        $timestamp = (string) time();
         $random = bin2hex(random_bytes(16));
-        $signature = hash_hmac('sha256', $random, $apiSecret);
+        $signed = "v1\n{$timestamp}\n{$random}\n{$body}";
+        $signature = 'v1=' . hash_hmac('sha256', $signed, $apiSecret);
 
         try {
             $client = $this->clientService->newClient();
             $client->post($url, [
                 'headers' => [
                     'Content-Type' => 'application/json',
+                    'X-Maquis' . 'ard-Timestamp' => $timestamp,
                     'X-Maquis' . 'ard-Random' => $random,
                     'X-Maquis' . 'ard-Signature' => $signature,
                 ],

@@ -15,7 +15,7 @@ $appId = $_['app_id'];
 $gatewayUrl = $_['gateway_url'];
 $isPaired = $_['is_paired'];
 $hasBot = $_['has_bot'];
-$connectStartUrl = \OC::$server->getURLGenerator()->linkToRoute(
+$connectStartUrl = \OCP\Server::get(\OCP\IURLGenerator::class)->linkToRoute(
     $appId . '.connect.connectStart',
     ['origin' => 'nc_admin']
 );

@@ -145,6 +145,23 @@ class ConfigController extends Controller {
             return new JSONResponse(['error' => 'username parameter required'], 400);
         }
 
+        // Restrict ticket minting to registered bot users. This endpoint
+        // generates AND persists a signaling secret for `username`; without
+        // this gate a valid HMAC could mint a secret for any NC user and
+        // impersonate them on the HPB signaling plane. Bot users are the
+        // only accounts Chamade legitimately drives.
+        $botUsers = json_decode(
+            $this->config->getAppValue(Application::APP_ID, 'bot_users', '[]'),
+            true
+        ) ?: [];
+        if (!in_array($username, $botUsers, true)) {
+            $this->logger->warning(
+                'getSignalingTicket refused for non-bot user: ' . $username,
+                ['app' => Application::APP_ID]
+            );
+            return new JSONResponse(['error' => 'username is not a registered bot user'], 403);
+        }
+
         // Signaling ticket generation requires TalkConfig (internal Talk class).
         // This is the ONE remaining use of a Talk internal — it has no OCS
         // equivalent. We generate a compatible ticket ourselves using the

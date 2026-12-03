@@ -20,7 +20,7 @@ use Psr\Log\LoggerInterface;
  * `oc_talk_bots_server` by `url_hash` — this is a read-only query into
  * another app's table, which is a pragmatic compromise: spreed doesn't
  * expose the ID via any OCP or non-admin OCS endpoint, and we need it
- * for per-room enable (via `TalkApiService::enableBotInRoom`).
+ * for the per-room enable done by `AttendeesListener`.
  */
 class BotService {
 

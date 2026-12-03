@@ -68,31 +68,6 @@ class TalkApiService {
     }
 
     /**
-     * Enable a Talk bot in a specific room via OCS REST.
-     * Requires the caller to be a moderator of the room.
-     *
-     * POST /ocs/v2.php/apps/spreed/api/v1/bot/{token}/{botId}
-     *
-     * Returns true on success. On 400 "Bot is already enabled", spreed
-     * returns that as an error but it's effectively a no-op for us —
-     * treat as success so our auto-enable remains idempotent.
-     */
-    public function enableBotInRoom(int $botId, string $token, string $asUser, string $password): bool {
-        $data = $this->ocsRequest(
-            'POST',
-            "/apps/spreed/api/v1/bot/{$token}/{$botId}",
-            $asUser,
-            $password,
-            []
-        );
-        // ocsRequest returns null on any non-2xx; distinguishing "already
-        // enabled" (400) from a real failure requires inspecting the body,
-        // which ocsRequest throws away. For our purposes the caller just
-        // wants idempotent "ensure the bot is on in this room".
-        return $data !== null;
-    }
-
-    /**
      * Make an OCS REST API request to the local Nextcloud instance.
      *
      * @return array|null Parsed response data (ocs.data), or null on failure

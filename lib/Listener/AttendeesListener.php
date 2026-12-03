@@ -7,10 +7,18 @@ namespace OCA\ChamadeTalk\Listener;
 use OCA\ChamadeTalk\AppInfo\Application;
 use OCA\ChamadeTalk\Service\BackendWebhookClient;
 use OCA\ChamadeTalk\Service\BotService;
-use OCA\ChamadeTalk\Service\TalkApiService;
 use OCA\Talk\Events\AttendeesAddedEvent;
 use OCA\Talk\Events\AttendeesRemovedEvent;
+use OCA\Talk\Events\BotEnabledEvent;
 use OCA\Talk\Model\Attendee;
+use OCA\Talk\Model\Bot;
+use OCA\Talk\Model\BotConversation;
+use OCA\Talk\Model\BotConversationMapper;
+use OCA\Talk\Model\BotServerMapper;
+use OCA\Talk\Room;
+use OCP\AppFramework\Db\DoesNotExistException;
+use OCP\DB\Exception as DbException;
+use OCP\EventDispatcher\IEventDispatcher;
 use OCP\EventDispatcher\Event;
 use OCP\EventDispatcher\IEventListener;
 use OCP\IConfig;
@@ -22,16 +30,17 @@ use Psr\Log\LoggerInterface;
  * keep its room→bot mapping fresh without polling), AND auto-enables
  * the addon's Talk bot in any newly-joined room.
  *
- * The auto-enable is critical: a freshly-authorized bot user creates
- * its own 1:1 DM with the owner via `_send_nctalk_welcome` in Chamade
- * Python. The Talk bot (registered globally by InstallStep) does NOT
- * automatically appear in the new room — spreed requires an explicit
- * per-room enable via `POST /api/v1/bot/{token}/{botId}`. Without this,
- * `BotInvokeEvent` never fires for owner messages and the chat relay
- * is silently dead. Before 2.2.4, the only workaround was a manual
- * `occ talk:bot:setup` per room. Now we do it automatically using the
- * bot user's own credentials (they are the room's moderator since
- * they opened the DM).
+ * The auto-enable is critical: spreed only dispatches `BotInvokeEvent`
+ * to a bot that is enabled in the conversation, and the Talk bot
+ * (registered globally by InstallStep) is never enabled automatically.
+ * Without it the chat relay is silently dead — in the bot's own DM as
+ * well as in a group room where the owner then types `/activate`.
+ *
+ * The enable is done in-process, exactly like `occ talk:bot:setup` and
+ * spreed's own BotController: a `BotConversation` row plus the
+ * `BotEnabledEvent`. Spreed's OCS endpoint is not usable here because it
+ * requires a moderator, and the bot user is only a regular participant
+ * of a group room created by a human.
  *
  * @template-implements IEventListener<Event>
  */
@@ -41,7 +50,9 @@ class AttendeesListener implements IEventListener {
         private IConfig $config,
         private BackendWebhookClient $webhook,
         private BotService $botService,
-        private TalkApiService $talkApi,
+        private BotServerMapper $botServerMapper,
+        private BotConversationMapper $botConversationMapper,
+        private IEventDispatcher $dispatcher,
         private LoggerInterface $logger,
     ) {
     }
@@ -61,7 +72,7 @@ class AttendeesListener implements IEventListener {
     /**
      * @param Attendee[] $attendees
      */
-    private function dispatch(\OCA\Talk\Room $room, array $attendees, string $type, string $path): void {
+    private function dispatch(Room $room, array $attendees, string $type, string $path): void {
         $botUsers = json_decode(
             $this->config->getAppValue(Application::APP_ID, 'bot_users', '[]'),
             true
@@ -93,12 +104,11 @@ class AttendeesListener implements IEventListener {
     /**
      * When one of our bot users is added to a room, make sure the
      * Chamade Talk bot is enabled in that room so `BotInvokeEvent` can
-     * fire on subsequent messages. Idempotent — spreed's enable call is
-     * a no-op if the bot is already active in the room.
+     * fire on subsequent messages. Idempotent.
      *
      * @param Attendee[] $attendees
      */
-    private function autoEnableBotForNewAttendees(\OCA\Talk\Room $room, array $attendees): void {
+    private function autoEnableBotForNewAttendees(Room $room, array $attendees): void {
         $botUsers = json_decode(
             $this->config->getAppValue(Application::APP_ID, 'bot_users', '[]'),
             true
@@ -106,47 +116,73 @@ class AttendeesListener implements IEventListener {
         if (empty($botUsers)) {
             return;
         }
-        $botPasswords = json_decode(
-            $this->config->getAppValue(Application::APP_ID, 'bot_passwords', '{}'),
-            true
-        ) ?: [];
+
+        $botUserAdded = false;
+        foreach ($attendees as $attendee) {
+            if ($attendee->getActorType() === Attendee::ACTOR_USERS
+                && in_array($attendee->getActorId(), $botUsers, true)) {
+                $botUserAdded = true;
+                break;
+            }
+        }
+        if (!$botUserAdded) {
+            return;
+        }
 
         $botId = $this->botService->getDefaultBotId();
         if ($botId <= 0) {
-            $this->logger->debug('autoEnableBot: no default_bot_id, cannot enable bot in room', [
+            $this->logger->warning('autoEnableBot: Talk bot is not registered, cannot enable it in room ' . $room->getToken(), [
+                'app' => Application::APP_ID,
+            ]);
+            return;
+        }
+        $this->enableBotInRoom($room, $botId);
+    }
+
+    private function enableBotInRoom(Room $room, int $botId): void {
+        $token = $room->getToken();
+        if ($room->getType() === Room::TYPE_ONE_TO_ONE_FORMER
+            || (method_exists($room, 'isFederatedConversation') && $room->isFederatedConversation())) {
+            return;
+        }
+
+        try {
+            $botServer = $this->botServerMapper->findById($botId);
+        } catch (DoesNotExistException) {
+            $this->logger->warning("autoEnableBot: Talk bot {$botId} no longer exists", [
+                'app' => Application::APP_ID,
+            ]);
+            return;
+        }
+        if ($botServer->getState() !== Bot::STATE_ENABLED) {
+            $this->logger->warning("autoEnableBot: Talk bot {$botId} is disabled instance-wide, not enabling it in room {$token}", [
                 'app' => Application::APP_ID,
             ]);
             return;
         }
 
-        $roomToken = $room->getToken();
-        foreach ($attendees as $attendee) {
-            if ($attendee->getActorType() !== Attendee::ACTOR_USERS) {
-                continue;
+        foreach ($this->botConversationMapper->findForToken($token) as $installed) {
+            if ($installed->getBotId() === $botId) {
+                return;
             }
-            $actorId = $attendee->getActorId();
-            if (!in_array($actorId, $botUsers, true)) {
-                continue;
-            }
-            $password = $botPasswords[$actorId] ?? '';
-            if ($password === '') {
-                $this->logger->debug("autoEnableBot: no password for bot user {$actorId}", [
-                    'app' => Application::APP_ID,
-                ]);
-                continue;
-            }
-            $ok = $this->talkApi->enableBotInRoom($botId, $roomToken, $actorId, $password);
-            if ($ok) {
-                $this->logger->info("Auto-enabled Talk bot {$botId} in room {$roomToken} via {$actorId}", [
-                    'app' => Application::APP_ID,
-                ]);
-            } else {
-                $this->logger->warning("Failed to auto-enable Talk bot {$botId} in room {$roomToken} via {$actorId}", [
-                    'app' => Application::APP_ID,
-                ]);
-            }
-            // One bot user is enough — the bot is now enabled for the whole room.
-            return;
         }
+
+        $conversationBot = new BotConversation();
+        $conversationBot->setBotId($botId);
+        $conversationBot->setToken($token);
+        $conversationBot->setState(Bot::STATE_ENABLED);
+        try {
+            $this->botConversationMapper->insert($conversationBot);
+        } catch (DbException $e) {
+            if ($e->getReason() === DbException::REASON_UNIQUE_CONSTRAINT_VIOLATION) {
+                return;
+            }
+            throw $e;
+        }
+        $this->dispatcher->dispatchTyped(new BotEnabledEvent($room, $botServer));
+
+        $this->logger->info("Auto-enabled Talk bot {$botId} in room {$token}", [
+            'app' => Application::APP_ID,
+        ]);
     }
 }

@@ -195,30 +195,45 @@ class ChatListener implements IEventListener {
             try {
                 $block = $this->e2ee->encrypt($message);
             } catch (\Throwable $e) {
-                $this->logger->warning(
-                    'E2EE encrypt failed, falling back to plaintext: ' . $e->getMessage(),
+                $this->logger->error(
+                    'E2EE encrypt failed — dropping message (fail-closed): ' . $e->getMessage(),
                     ['app' => Application::APP_ID],
                 );
                 $block = null;
             }
-            if ($block !== null) {
-                // Zero-knowledge: drop plaintext and transport only the
-                // opaque block. Chamade treats a missing `message` plus a
-                // non-empty `encrypted` as the E2EE path (see chamade
-                // events.py passthrough).
-                unset($payloadData['message']);
-                $payloadData['encrypted'] = $block;
+            if ($block === null) {
+                // Fail-closed: E2EE is on but we couldn't encrypt (encrypt()
+                // threw, or there are no paired devices). Forwarding the
+                // plaintext would violate the zero-knowledge contract
+                // (docs/E2EE.md §3) — the very bug behind the 2026-07-10
+                // incident. Drop the message, tell the user, and do NOT
+                // reach the backend.
+                $this->logger->error(
+                    'E2EE enabled but encryption produced no ciphertext — '
+                        . 'message not forwarded (no trusted recipient?)',
+                    ['app' => Application::APP_ID],
+                );
+                $event->addAnswer(
+                    "\u{26A0}\u{FE0F} Privacy mode is on but this message could not be "
+                    . "encrypted (no paired recipient). It was NOT delivered. "
+                    . "Ask your operator to pair a device, or disable privacy mode."
+                );
+                return;
             }
-            // If encrypt returned null (no devices paired), we fall back to
-            // plaintext forwarding. The admin UI flags "no devices" so the
-            // user knows they still need to paste a shim pubkey.
+            // Zero-knowledge: drop plaintext and transport only the opaque
+            // block. Chamade treats a missing `message` plus a non-empty
+            // `encrypted` as the E2EE path (see chamade events passthrough).
+            unset($payloadData['message']);
+            $payloadData['encrypted'] = $block;
         }
 
         $payload = json_encode($payloadData);
 
         // HMAC auth
+        $timestamp = (string) time();
         $random = bin2hex(random_bytes(16));
-        $signature = hash_hmac('sha256', $random, $apiSecret);
+        $signed = "v1\n{$timestamp}\n{$random}\n{$payload}";
+        $signature = 'v1=' . hash_hmac('sha256', $signed, $apiSecret);
 
         try {
             $client = $this->clientService->newClient();
@@ -226,11 +241,17 @@ class ChatListener implements IEventListener {
                 'headers' => [
                     'Content-Type' => 'application/json',
                     // Protocol headers stay X-Maquis+ard-* regardless of branding.
+                    'X-Maquis' . 'ard-Timestamp' => $timestamp,
                     'X-Maquis' . 'ard-Random' => $random,
                     'X-Maquis' . 'ard-Signature' => $signature,
                 ],
                 'body' => $payload,
-                'timeout' => 120,
+                // Bounded so a slow/hung backend can't pin a PHP-FPM worker
+                // for two minutes — a burst of messages would exhaust the
+                // pool (Teams caps its webhook at 10s for the same reason).
+                // The backend acks fast and pushes the agent reply out of
+                // band; the synchronous addAnswer path is best-effort.
+                'timeout' => 15,
             ]);
 
             // If Chamade returned a message, reply via bot
@@ -395,14 +416,17 @@ class ChatListener implements IEventListener {
             'room_token' => $roomToken,
         ]);
 
+        $timestamp = (string) time();
         $random = bin2hex(random_bytes(16));
-        $signature = hash_hmac('sha256', $random, $apiSecret);
+        $signed = "v1\n{$timestamp}\n{$random}\n{$payload}";
+        $signature = 'v1=' . hash_hmac('sha256', $signed, $apiSecret);
 
         try {
             $client = $this->clientService->newClient();
             $client->post($url, [
                 'headers' => [
                     'Content-Type' => 'application/json',
+                    'X-Maquis' . 'ard-Timestamp' => $timestamp,
                     'X-Maquis' . 'ard-Random' => $random,
                     'X-Maquis' . 'ard-Signature' => $signature,
                 ],
