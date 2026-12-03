@@ -3,6 +3,19 @@
 All notable changes to this project will be documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/).
 
+## [3.0.3] — 2026-12-03
+
+### Fixed
+- **Nextcloud 34 support.** The Talk admin page and the authorization page called `\OC::$server->getURLGenerator()`, which Nextcloud 34 removed; they now use the public `\OCP\Server::get(\OCP\IURLGenerator::class)`. `max-version` raised to 34.
+- **Group rooms.** Adding the bot to a group room now enables the Talk bot in that room in-process, like `occ talk:bot:setup`. The previous call ran as the bot user, which is not a moderator of a room created by someone else, so Talk refused it and `/activate` was silently ignored.
+- **Complete package.** The 3.0.0–3.0.2 archives lacked `E2eeService`, `E2eeAdminController` and `MessageController`, which broke the admin page, the pairing flow and the chat listener on every Nextcloud version. The release script now refuses to publish a package that references a class it does not ship.
+
+### Security
+- With end-to-end encryption enabled, a message that cannot be encrypted is no longer sent in plaintext: it is dropped and the user is told it was not delivered.
+- Chat webhook timeout lowered from 120 s to 15 s so a slow gateway cannot pin PHP-FPM workers.
+- Signaling tickets can only be minted for the addon's registered bot users.
+- Outgoing webhooks carry a timestamped (`v1`) HMAC signature.
+
 ## [3.0.0] — 2026-05-14
 
 ### Added

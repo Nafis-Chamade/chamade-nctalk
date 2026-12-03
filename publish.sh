@@ -1,26 +1,38 @@
 #!/bin/bash
-# Publish chamade-nctalk from maquisard source.
+# Publish chamade-nctalk from the Maquisard addon source.
 #
-# One command does everything:
-#   1. Sync from maquisard → chamade branding + cleanup
-#   2. Push to public Codeberg repo
-#   3. Build tar.gz → chamade/static/
-#   4. Update version in web doc
-#   5. Commit + push chamade repo
+# One command does everything up to the App Store submission:
+#   1. Sync from the Maquisard source → Chamade branding + cleanup
+#   2. Validate (branding leaks, dead code, private URLs, missing classes)
+#   3. Commit, tag vX.Y.Z and push the public mirror (GitHub)
+#   4. Build the App Store archive outside the repo, sign it and verify the
+#      signature against the App Store certificate
+#
+# Hosting the archive at its download URL and submitting the release on
+# apps.nextcloud.com stay manual (the script prints both steps).
 #
 # Usage:
 #   ./publish.sh [--dry-run]
 #
+# Environment:
+#   NCTALK_SOURCE       addon source (default: Maquisard main checkout). Point it
+#                       at the release worktree whose addon the prod gateway
+#                       actually serves, e.g.
+#                       /srv/apps/chamade-maquisard-nctalk-release/services/nextcloudtalk
+#   NCTALK_DIST         output directory for the archive and its signature
+#                       (default: ~/chamade-nctalk-dist)
+#   NCTALK_CERT_DIR     directory holding chamade_talk.key / chamade_talk.crt
+#                       (default: /srv/apps/chamade/legacy/addons/nctalk/certs)
+#
 # Prerequisites:
-#   - chamade-maquisard at /srv/apps/chamade-maquisard
-#   - chamade at /srv/apps/chamade
-#   - SSH key ~/.ssh/github_nctalk (GitHub deploy key; migré depuis Codeberg 2026-07-04)
+#   - SSH key ~/.ssh/github_nctalk (GitHub deploy key of the public mirror)
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-MQSR_SRC="/srv/apps/chamade-maquisard/services/nextcloudtalk"
-CHAMADE_DIR="/srv/apps/chamade"
+MQSR_SRC="${NCTALK_SOURCE:-/srv/apps/chamade-maquisard/services/nextcloudtalk}"
+DIST_DIR="${NCTALK_DIST:-$HOME/chamade-nctalk-dist}"
+CERT_DIR="${NCTALK_CERT_DIR:-/srv/apps/chamade/legacy/addons/nctalk/certs}"
 DRY_RUN=false
 
 if [[ "${1:-}" == "--dry-run" ]]; then
@@ -71,11 +83,14 @@ REBRAND_FILES=(
     "lib/Controller/BotUserController.php"
     "lib/Controller/ConfigController.php"
     "lib/Controller/ConnectController.php"
+    "lib/Controller/E2eeAdminController.php"
+    "lib/Controller/MessageController.php"
     "lib/Controller/SettingsController.php"
     "lib/Listener/AttendeesListener.php"
     "lib/Listener/CallStateListener.php"
     "lib/Service/BackendWebhookClient.php"
     "lib/Service/BotService.php"
+    "lib/Service/E2eeService.php"
     "lib/Service/TalkApiService.php"
     "lib/Traits/HmacVerification.php"
     "lib/Migration/InstallStep.php"
@@ -171,6 +186,25 @@ PRIVATE=$(grep -rnE "codeberg.org/skilpa/(maquisard|chamade)|github.com/Nafis-Ch
     --include="*.php" --include="*.xml" --include="*.json" | grep -v "publish.sh" | grep -v ".git/" || true)
 [[ -n "$PRIVATE" ]] && echo "ERROR: Private URLs: $PRIVATE" && ERRORS=$((ERRORS + 1))
 
+# Every OCA\ChamadeTalk class referenced by the package must ship in it
+# (3.0.0–3.0.2 went out without E2eeService, E2eeAdminController and
+# MessageController), and every route must have its controller.
+MISSING=$(cd "$SCRIPT_DIR" && python3 -I - <<'PY'
+import glob, os, re
+refs = set()
+for f in glob.glob('lib/**/*.php', recursive=True) + glob.glob('templates/*.php') + ['appinfo/routes.php']:
+    src = open(f).read()
+    refs |= set(re.findall(r'OCA\\ChamadeTalk\\((?:[A-Za-z0-9]+\\)*[A-Z][A-Za-z0-9]*)\b', src))
+    for name in re.findall(r"'name'\s*=>\s*'([A-Za-z0-9_]+)#", src):
+        refs.add('Controller\\' + name[0].upper() + name[1:] + 'Controller')
+for ref in sorted(refs):
+    path = 'lib/' + ref.replace('\\', '/')
+    if not os.path.isfile(path + '.php') and not os.path.isdir(path):
+        print(ref)
+PY
+)
+[[ -n "$MISSING" ]] && echo "ERROR: Classes referenced but not packaged: $MISSING" && ERRORS=$((ERRORS + 1))
+
 if [[ $ERRORS -gt 0 ]]; then
     echo "FAILED: $ERRORS validation error(s)."
     exit 1
@@ -190,64 +224,55 @@ if $DRY_RUN; then
     exit 0
 fi
 
-# ── Step 8: Commit + push public repo ──
-if ! git diff --quiet HEAD 2>/dev/null; then
+# ── Step 8: Commit, tag + push public repo ──
+GIT_PUSH_SSH="ssh -i ~/.ssh/github_nctalk -o IdentitiesOnly=yes"
+if ! git diff --quiet HEAD 2>/dev/null || [[ -n "$(git status --porcelain)" ]]; then
     git add -A
     git -c user.name="Skilpa" -c user.email="contact@nafis.io" \
-        commit -m "$(cat <<EOF
-Update chamade_talk to v${MQSR_VERSION}
-
-Synced from maquisard source.
-
-Co-Authored-By: Claude Opus 4.6 (1M context) <noreply@anthropic.com>
-EOF
-    )"
-    GIT_SSH_COMMAND="ssh -i ~/.ssh/github_nctalk -o IdentitiesOnly=yes" git push
-    echo "Pushed to GitHub ✓"
+        commit -m "Update chamade_talk to v${MQSR_VERSION}" -m "Synced from the Maquisard addon source."
 fi
+TAG="v${MQSR_VERSION}"
+if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+    [[ "$(git rev-list -n1 "$TAG")" == "$(git rev-parse HEAD)" ]] \
+        || { echo "ERROR: tag $TAG already exists on another commit — bump the version"; exit 1; }
+else
+    git -c user.name="Skilpa" -c user.email="contact@nafis.io" \
+        tag -a "$TAG" -m "chamade_talk $TAG"
+fi
+GIT_SSH_COMMAND="$GIT_PUSH_SSH" git push origin HEAD "$TAG"
+echo "Pushed main + $TAG to GitHub ✓"
 
-# ── Step 9: Build tar.gz for web download ──
+# ── Step 9: Build the App Store archive ──
 # The NC App Store validator requires exactly one top-level directory
-# inside the archive — the app id. Tarring `.` with a --transform left
-# a stray `./` entry at the root alongside `chamade_talk/`, which the
-# validator rejects as "not a valid tar.gz archive". Stage the source
-# into a temp dir named chamade_talk/ and tar from the parent so the
-# app id is the single top-level entry with no siblings.
+# inside the archive — the app id. Stage the source into a temp dir named
+# chamade_talk/ and tar from the parent so the app id is the single
+# top-level entry with no siblings.
 TARBALL="chamade_talk-${MQSR_VERSION}.tar.gz"
+mkdir -p "$DIST_DIR"
+[[ -e "$DIST_DIR/$TARBALL" ]] && { echo "ERROR: $DIST_DIR/$TARBALL already exists — a published version is never rebuilt"; exit 1; }
 STAGING=$(mktemp -d)
 trap 'rm -rf "$STAGING"' EXIT
 cp -a "$SCRIPT_DIR" "$STAGING/chamade_talk"
 rm -rf "$STAGING/chamade_talk/.git" \
        "$STAGING/chamade_talk/publish.sh"
 find "$STAGING/chamade_talk" -maxdepth 1 -name '*.tar.gz' -delete
-tar czf "$CHAMADE_DIR/static/$TARBALL" -C "$STAGING" chamade_talk
-echo "Built $TARBALL ✓"
+tar czf "$DIST_DIR/$TARBALL" -C "$STAGING" chamade_talk
+echo "Built $DIST_DIR/$TARBALL ✓"
 
-# ── Step 10: Update doc version + commit chamade ──
-DOC_FILE="$CHAMADE_DIR/chamade/templates/docs/nctalk.html"
-if [[ -f "$DOC_FILE" ]]; then
-    # Replace any chamade_talk-X.Y.Z.tar.gz reference
-    sed -i "s/chamade_talk-[0-9.]*\.tar\.gz/$TARBALL/g" "$DOC_FILE"
-fi
-
-cd "$CHAMADE_DIR"
-if ! git diff --quiet -- static/"$TARBALL" chamade/templates/docs/nctalk.html 2>/dev/null; then
-    git add "static/$TARBALL" "chamade/templates/docs/nctalk.html"
-    git -c user.name="Skilpa" -c user.email="contact@nafis.io" \
-        commit -m "$(cat <<EOF
-Update NC Talk addon to v${MQSR_VERSION}
-
-Co-Authored-By: Claude Opus 4.6 (1M context) <noreply@anthropic.com>
-EOF
-    )"
-    GIT_SSH_COMMAND="ssh -i ~/.ssh/github_nctalk -o IdentitiesOnly=yes" git push
-    echo "Chamade repo updated ✓"
-fi
+# ── Step 10: Sign + verify ──
+openssl dgst -sha512 -sign "$CERT_DIR/chamade_talk.key" "$DIST_DIR/$TARBALL" \
+    | openssl base64 -A > "$DIST_DIR/$TARBALL.sig"
+openssl base64 -d -A -in "$DIST_DIR/$TARBALL.sig" > "$STAGING/sig.bin"
+openssl x509 -pubkey -noout -in "$CERT_DIR/chamade_talk.crt" > "$STAGING/pub.pem"
+openssl dgst -sha512 -verify "$STAGING/pub.pem" -signature "$STAGING/sig.bin" "$DIST_DIR/$TARBALL"
+echo "Signed $DIST_DIR/$TARBALL.sig ✓"
 
 echo ""
 echo "=== Done: chamade_talk v${MQSR_VERSION} ==="
-echo "  GitHub: https://github.com/Nafis-Chamade/chamade-nctalk"
-echo "  Download: /static/$TARBALL"
+echo "  GitHub:    https://github.com/Nafis-Chamade/chamade-nctalk/tree/$TAG"
+echo "  Archive:   $DIST_DIR/$TARBALL (sha256 $(sha256sum "$DIST_DIR/$TARBALL" | cut -d' ' -f1))"
+echo "  Signature: $DIST_DIR/$TARBALL.sig"
 echo ""
-echo "To deploy prod:"
-echo "  ssh citadelle 'git -C /srv/apps/chamade pull && sudo systemctl restart chamade'"
+echo "Manual steps:"
+echo "  1. Host the archive at its public download URL, byte for byte (never overwrite a published URL)."
+echo "  2. Submit at https://apps.nextcloud.com/developer/apps/releases/new with that URL and the signature."

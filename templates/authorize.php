@@ -17,7 +17,7 @@ style('core', 'server');
         <?php p($l->t('A bot account will be created to join Talk conversations.')); ?>
     </p>
 
-    <form method="POST" action="<?php print_unescaped(\OC::$server->getURLGenerator()->linkToRoute(
+    <form method="POST" action="<?php print_unescaped(\OCP\Server::get(\OCP\IURLGenerator::class)->linkToRoute(
         \OCA\ChamadeTalk\AppInfo\Application::APP_ID . '.authorize.approve'
     )); ?>">
         <input type="hidden" name="requesttoken" value="<?php p($_['requesttoken']); ?>">
