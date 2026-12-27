@@ -38,6 +38,7 @@
         "Authorize %s": "Autoriser %s",
         "wants to connect to your Nextcloud Talk account.": "souhaite se connecter à votre compte Nextcloud Talk.",
         "A personal bot will be created in your Nextcloud. Your AI agent reaches your Talk rooms through this bridge.": "Un bot personnel sera créé dans votre Nextcloud. Votre agent IA atteint vos salons Talk via ce pont.",
+        "Its credentials are sent to %s.": "Ses accès sont envoyés à %s.",
         "Authorize": "Autoriser"
     }
 }

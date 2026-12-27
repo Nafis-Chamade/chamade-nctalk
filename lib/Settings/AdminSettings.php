@@ -6,6 +6,7 @@ namespace OCA\ChamadeTalk\Settings;
 
 use OCA\ChamadeTalk\AppInfo\Application;
 use OCA\ChamadeTalk\Service\E2eeService;
+use OCA\ChamadeTalk\Traits\Gateway;
 use OCP\App\IAppManager;
 use OCP\AppFramework\Http\TemplateResponse;
 use OCP\IConfig;
@@ -21,6 +22,8 @@ use OCP\Settings\ISettings;
  * Chamade" button that initiates that flow.
  */
 class AdminSettings implements ISettings {
+
+    use Gateway;
 
     public function __construct(
         private IConfig $config,
@@ -46,7 +49,7 @@ class AdminSettings implements ISettings {
             'is_paired' => $isPaired,
             'backend_url' => $backendUrl,
             'api_secret' => $apiSecret,
-            'gateway_url' => $this->resolveGatewayUrl(),
+            'gateway_url' => $this->gatewayUrl(),
             'app_id' => Application::APP_ID,
             'e2ee_available' => $this->e2ee->isAvailable(),
             'e2ee_enabled' => $this->e2ee->isEnabled(),
@@ -63,18 +66,5 @@ class AdminSettings implements ISettings {
 
     public function getPriority(): int {
         return 90;
-    }
-
-    private function resolveGatewayUrl(): string {
-        $stored = $this->config->getAppValue(Application::APP_ID, 'gateway_url', '');
-        if ($stored !== '') {
-            return rtrim($stored, '/');
-        }
-        $info = $this->appManager->getAppInfo(Application::APP_ID);
-        $website = is_array($info) ? ($info['website'] ?? '') : '';
-        if (is_string($website) && $website !== '') {
-            return rtrim($website, '/');
-        }
-        return 'https://chamade.io';
     }
 }

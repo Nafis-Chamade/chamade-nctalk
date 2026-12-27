@@ -80,6 +80,7 @@ echo "Syncing from maquisard..."
 # callback_url in admin config while the maquisard source did not.
 REBRAND_FILES=(
     "lib/AppInfo/Application.php"
+    "lib/Controller/AuthorizeController.php"
     "lib/Controller/BotUserController.php"
     "lib/Controller/ConfigController.php"
     "lib/Controller/ConnectController.php"
@@ -92,9 +93,11 @@ REBRAND_FILES=(
     "lib/Service/BotService.php"
     "lib/Service/E2eeService.php"
     "lib/Service/TalkApiService.php"
+    "lib/Traits/Gateway.php"
     "lib/Traits/HmacVerification.php"
     "lib/Migration/InstallStep.php"
     "lib/Migration/UninstallStep.php"
+    "lib/Migration/UpdateStep.php"
     "lib/Settings/AdminSettings.php"
     "templates/settings.php"
     "appinfo/routes.php"
@@ -131,21 +134,6 @@ sed -i '/paired with the .hamade-side/,/inline constants in nctalk_probe.py/c\  
     "$SCRIPT_DIR/lib/AppInfo/Application.php"
 
 # ── Step 3: Patch files that need Chamade-specific modifications ──
-# AuthorizeController: rebrand + callback_url from query param
-TMP=$(mktemp)
-rebrand "$MQSR_SRC/lib/Controller/AuthorizeController.php" "$TMP"
-if ! grep -q 'fromParam' "$TMP"; then
-    sed -i '/private function getCallbackUrl/,/^    }/{
-        /return.*getAppValue.*callback_url/i\
-        $fromParam = $this->request->getParam('\''callback_url'\'', '\'''\'');\
-        if (!empty($fromParam)) {\
-            return $fromParam;\
-        }
-    }' "$TMP"
-fi
-cp "$TMP" "$SCRIPT_DIR/lib/Controller/AuthorizeController.php"
-rm "$TMP"
-
 # ChatListener: rebrand + remove BridgeService
 TMP=$(mktemp)
 rebrand "$MQSR_SRC/lib/Listener/ChatListener.php" "$TMP"

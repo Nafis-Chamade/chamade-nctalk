@@ -3,6 +3,14 @@
 All notable changes to this project will be documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/).
 
+## [3.0.4] — unreleased
+
+### Security
+- The authorization page no longer takes from its link the address that receives the bot's credentials and this instance's API secret. The addon only knows its own gateway, and the page names it.
+- The bot API refuses every account that the addon did not create.
+- On update, the stored gateway addresses are put back to the addon's own, and the API secret is replaced once, with the bots created under it. **Each person who had connected Talk connects it again from Chamade.**
+- `POST /api/v1/authorize`, used only by our tests, is removed.
+
 ## [3.0.3] — 2026-12-03
 
 ### Fixed

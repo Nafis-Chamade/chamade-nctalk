@@ -17,11 +17,14 @@ style('core', 'server');
         <?php p($l->t('A bot account will be created to join Talk conversations.')); ?>
     </p>
 
+    <p style="margin-bottom: 24px; text-align: center; font-size: 0.9em; color: var(--color-text-maxcontrast);">
+        <?php p($l->t('Its credentials are sent to %s.', [$_['gateway']])); ?>
+    </p>
+
     <form method="POST" action="<?php print_unescaped(\OCP\Server::get(\OCP\IURLGenerator::class)->linkToRoute(
         \OCA\ChamadeTalk\AppInfo\Application::APP_ID . '.authorize.approve'
     )); ?>">
         <input type="hidden" name="requesttoken" value="<?php p($_['requesttoken']); ?>">
-        <input type="hidden" name="callback_url" value="<?php p($_['callback_url']); ?>">
         <input type="hidden" name="state" value="<?php p($_['state']); ?>">
         <input type="hidden" name="agent_name" value="<?php p($_['agent_name']); ?>">
 

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OCA\ChamadeTalk\Controller;
 
 use OCA\ChamadeTalk\AppInfo\Application;
+use OCA\ChamadeTalk\Traits\Gateway;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http\JSONResponse;
 use OCP\AppFramework\Http\RedirectResponse;
@@ -33,11 +34,10 @@ use Psr\Log\LoggerInterface;
  *      back here to `authorizeFinish` with chamade_state + signed
  *      callback_url + backend_url.
  *   4. authorizeFinish() — re-verifies NC admin session, validates
- *      nc_state + admin_uid match, always overwrites backend_url and
- *      callback_url with the authoritative values from this flow
- *      (this is the miskov fix), delegates bot creation to
+ *      nc_state + admin_uid match, delegates bot creation to
  *      AuthorizeController::processApproval, then redirects the
- *      browser to the origin endpoint.
+ *      browser to the origin endpoint. The addresses in the link are
+ *      only checked: the addon knows its own (Traits\Gateway).
  *
  * origin=dashboard => return to {chamade}/dashboard/platforms
  * origin=nc_admin  => return to {nc}/settings/admin/{app_id}
@@ -48,6 +48,8 @@ use Psr\Log\LoggerInterface;
  * addon via the NC App Store.
  */
 class ConnectController extends Controller {
+
+    use Gateway;
 
     /** Window during which nc_state remains valid (seconds). */
     private const STATE_TTL = 600;
@@ -101,7 +103,7 @@ class ConnectController extends Controller {
             'expires' => time() + self::STATE_TTL,
         ]));
 
-        $chamadeUrl = $this->getChamadeUrl();
+        $chamadeUrl = $this->gatewayUrl();
         $params = http_build_query([
             'nc_state' => $ncState,
             'nc_url' => $this->ncUrl(),
@@ -117,9 +119,8 @@ class ConnectController extends Controller {
 
     /**
      * Chamade redirects here after consent. Validates the pending nc_state,
-     * overwrites backend_url + callback_url with the authoritative values
-     * from this flow, runs the approval (bot creation + credential POST
-     * via AuthorizeController::processApproval), redirects to origin.
+     * runs the approval (bot creation + credential POST via
+     * AuthorizeController::processApproval), redirects to origin.
      *
      * @NoAdminRequired
      * @NoCSRFRequired
@@ -137,12 +138,13 @@ class ConnectController extends Controller {
 
         $chamadeState = (string) $this->request->getParam('state', '');
         $ncStateClaim = (string) $this->request->getParam('nc_state', '');
-        $callbackUrl = (string) $this->request->getParam('callback_url', '');
-        $backendUrl = (string) $this->request->getParam('backend_url', '');
         $origin = (string) $this->request->getParam('origin', 'nc_admin');
 
-        if ($chamadeState === '' || $ncStateClaim === '' || $callbackUrl === '' || $backendUrl === '') {
+        if ($chamadeState === '' || $ncStateClaim === '') {
             return $this->redirectWithError($origin, 'missing_params');
+        }
+        if ($this->isForeignLink()) {
+            return $this->redirectWithError($origin, 'unsafe_urls');
         }
 
         // Validate nc_state — must match the one we stored in connectStart,
@@ -167,23 +169,9 @@ class ConnectController extends Controller {
         // Consume nc_state (one-time use).
         $this->config->deleteAppValue(Application::APP_ID, self::CONFIG_KEY);
 
-        // Both URLs must share scheme + host — same defense as the
-        // legacy isSafeBootstrapPair, prevents a split-origin spoof.
-        if (!$this->areUrlsSafe($callbackUrl, $backendUrl)) {
-            return $this->redirectWithError($origin, 'unsafe_urls');
-        }
-
-        // Authoritatively overwrite — the connect flow is the single
-        // source of truth for these values. This is the structural fix
-        // for the miskov incident: a manually-edited stale backend_url
-        // is no longer retained across reconnects.
-        $this->config->setAppValue(Application::APP_ID, 'backend_url', rtrim($backendUrl, '/'));
-        $this->config->setAppValue(Application::APP_ID, 'callback_url', $callbackUrl);
-
         // Bot creation + server-to-server callback POST lives in
         // AuthorizeController — reuse it verbatim.
         $result = $this->authorize->processApproval(
-            $callbackUrl,
             $chamadeState,
             'AI Agent',
             $user->getUID()
@@ -200,7 +188,7 @@ class ConnectController extends Controller {
         ]);
 
         if ($origin === 'dashboard') {
-            return new RedirectResponse($this->getChamadeUrl() . '/dashboard/platforms?connected=nctalk');
+            return new RedirectResponse($this->gatewayUrl() . '/dashboard/platforms?connected=nctalk');
         }
         // NC admin settings are grouped by `section`, not by app_id —
         // `/settings/admin/{section}` is the correct path. For this
@@ -210,33 +198,10 @@ class ConnectController extends Controller {
         return new RedirectResponse($this->ncUrl() . '/settings/admin/talk?connected=1');
     }
 
-    /** Same host + scheme check as AuthorizeController::isSafeBootstrapPair. */
-    private function areUrlsSafe(string $callbackUrl, string $backendUrl): bool {
-        $c = parse_url($callbackUrl);
-        $b = parse_url($backendUrl);
-        if (!is_array($c) || !is_array($b)) {
-            return false;
-        }
-        $cScheme = $c['scheme'] ?? '';
-        $bScheme = $b['scheme'] ?? '';
-        if ($cScheme !== $bScheme) {
-            return false;
-        }
-        if (!in_array($cScheme, ['http', 'https'], true)) {
-            return false;
-        }
-        $cHost = $c['host'] ?? '';
-        $bHost = $b['host'] ?? '';
-        if ($cHost === '' || $bHost === '') {
-            return false;
-        }
-        return strcasecmp($cHost, $bHost) === 0;
-    }
-
     private function redirectWithError(string $origin, string $error): RedirectResponse {
         if ($origin === 'dashboard') {
             return new RedirectResponse(
-                $this->getChamadeUrl() . '/dashboard/platforms?error=nctalk_' . urlencode($error)
+                $this->gatewayUrl() . '/dashboard/platforms?error=nctalk_' . urlencode($error)
             );
         }
         return new RedirectResponse(
@@ -249,24 +214,5 @@ class ConnectController extends Controller {
             $this->request->getServerProtocol() . '://' . $this->request->getServerHost(),
             '/'
         );
-    }
-
-    /**
-     * Resolve the Chamade gateway URL. Priority:
-     *   1. appconfig `gateway_url` (admin override, useful for dev)
-     *   2. info.xml <website> (branded at build time — chamade.io for Chamade)
-     *   3. Hardcoded fallback
-     */
-    private function getChamadeUrl(): string {
-        $stored = $this->config->getAppValue(Application::APP_ID, 'gateway_url', '');
-        if ($stored !== '') {
-            return rtrim($stored, '/');
-        }
-        $info = $this->appManager->getAppInfo(Application::APP_ID);
-        $website = is_array($info) ? ($info['website'] ?? '') : '';
-        if (is_string($website) && $website !== '') {
-            return rtrim($website, '/');
-        }
-        return 'https://chamade.io';
     }
 }

@@ -50,8 +50,6 @@ return [
         // yet. New installs should use the NC-first flow below.)
         ['name' => 'authorize#show',             'url' => '/authorize',                             'verb' => 'GET'],
         ['name' => 'authorize#approve',          'url' => '/authorize',                             'verb' => 'POST'],
-        // Automated authorize — HMAC (e2e tests / programmatic provisioning)
-        ['name' => 'authorize#autoApprove',      'url' => '/api/v1/authorize',                      'verb' => 'POST'],
 
         // NC-first inverse OAuth flow — admin clicks "Connect to Chamade"
         // in the addon settings page (or a Chamade-dashboard deeplink

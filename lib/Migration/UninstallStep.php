@@ -109,7 +109,7 @@ class UninstallStep implements IRepairStep {
         $group = $this->groupManager->get($groupId);
         if ($group !== null) {
             foreach ($group->getUsers() as $user) {
-                if ($user->delete()) {
+                if (str_starts_with($user->getUID(), $brandId . '-bot-') && $user->delete()) {
                     $deleted++;
                 }
             }
@@ -131,7 +131,12 @@ class UninstallStep implements IRepairStep {
      * before 2.2.0).
      */
     private function uninstallBot(IOutput $output): void {
+        if (!class_exists(\OCA\Talk\Events\BotUninstallEvent::class)) {
+            return;  // Talk is not loaded: its bot stays, and so does the secret that can remove it.
+        }
         $this->botService->uninstallBot();
+        $this->config->deleteAppValue(Application::APP_ID, 'default_bot_secret');
+        $this->config->deleteAppValue(Application::APP_ID, 'default_bot_id');
         $output->info('Talk bot uninstall dispatched');
     }
 
@@ -143,7 +148,6 @@ class UninstallStep implements IRepairStep {
      * re-authorize so a fresh bot NC user is created for them).
      *
      * Wiped:
-     *   - default_bot_secret / default_bot_id      (Talk bot registration)
      *   - bot_users / bot_passwords / bot_owners   (NC bot user accounts)
      *   - pair_code / pair_code_expires            (ephemeral, legacy pair flow)
      *   - pending_nc_state                         (ephemeral inverse-OAuth state)
@@ -166,8 +170,6 @@ class UninstallStep implements IRepairStep {
      */
     private function deleteAppConfig(IOutput $output): void {
         $keysToDelete = [
-            'default_bot_secret',
-            'default_bot_id',
             'bot_users',
             'bot_passwords',
             'bot_owners',

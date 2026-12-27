@@ -48,6 +48,7 @@ class InstallStep implements IRepairStep {
 
         $secret = bin2hex(random_bytes(32));
         $this->config->setAppValue(Application::APP_ID, 'api_secret', $secret);
+        $this->config->setAppValue(Application::APP_ID, 'api_secret_since', '3.0.4');
         $output->info('Generated API secret');
     }
 

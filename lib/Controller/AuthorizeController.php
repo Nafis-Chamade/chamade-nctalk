@@ -7,7 +7,8 @@ namespace OCA\ChamadeTalk\Controller;
 use OCA\ChamadeTalk\AppInfo\Application;
 use OCA\ChamadeTalk\Service\BotService;
 use OCA\ChamadeTalk\Service\E2eeService;
-use OCA\ChamadeTalk\Traits\HmacVerification;
+use OCA\ChamadeTalk\Traits\Gateway;
+use OCP\App\IAppManager;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http\JSONResponse;
 use OCP\AppFramework\Http\TemplateResponse;
@@ -29,17 +30,16 @@ use Psr\Log\LoggerInterface;
  * 2. POST /authorize — create bot user, callback to external service, redirect
  *
  * Auth: NC session + CSRF (user-facing, not HMAC).
- *
- * Also exposes POST /api/v1/authorize (HMAC) for automated flows (e2e tests).
  */
 class AuthorizeController extends Controller {
 
-    use HmacVerification;
+    use Gateway;
 
     public function __construct(
         string $appName,
         IRequest $request,
         private IConfig $config,
+        private IAppManager $appManager,
         private IGroupManager $groupManager,
         private IUserManager $userManager,
         private IUserSession $userSession,
@@ -59,122 +59,25 @@ class AuthorizeController extends Controller {
     /**
      * Show the authorization approval page.
      *
-     * Query params: state, agent_name, backend_url (optional)
-     * (callback_url comes from admin config, not user input)
-     *
-     * If `backend_url` is provided and the admin has not already
-     * configured one, persist it now so the ChatListener can forward
-     * chat messages without requiring a separate manual admin step.
-     * Once a backend_url exists in appconfig, it is NOT overridden —
-     * admins keep full control to change it later.
+     * Query params: state, agent_name, callback_url (only checked, see Traits\Gateway)
      *
      * @NoAdminRequired
      * @NoCSRFRequired
      */
     public function show(): TemplateResponse|JSONResponse {
-        $state = $this->request->getParam('state', '');
-        $agentName = $this->request->getParam('agent_name', 'AI Agent');
-        $backendUrl = $this->request->getParam('backend_url', '');
-        $requestCallbackUrl = $this->request->getParam('callback_url', '');
-
-        $callbackUrl = $this->getCallbackUrl();
-
-        // Auto-bootstrap callback_url from the connect request if the
-        // addon has never been paired (fresh install) OR if a previous
-        // uninstall step wiped it. We require the incoming callback_url
-        // and backend_url to share the same host — both must come from
-        // the same partner deployment, so a crafted authorize link with
-        // a spoofed callback_url (pointing at an attacker) cannot also
-        // spoof backend_url in a matching way without controlling both.
-        if (empty($callbackUrl) && !empty($requestCallbackUrl) && !empty($backendUrl)) {
-            if ($this->isSafeBootstrapPair($requestCallbackUrl, $backendUrl)) {
-                $this->config->setAppValue(Application::APP_ID, 'callback_url', $requestCallbackUrl);
-                $callbackUrl = $requestCallbackUrl;
-                $this->logger->info("Auto-set callback_url from connect flow", [
-                    'app' => Application::APP_ID,
-                ]);
-            }
+        if ($this->isForeignLink()) {
+            return $this->foreignLink();
         }
-
-        if (empty($callbackUrl)) {
-            return new JSONResponse(['error' => 'No callback URL configured — admin must pair first'], 400);
-        }
-
-        // Auto-bootstrap backend_url from the connect request the first
-        // time through. We only accept https:// targets on the same host
-        // as callback_url to avoid letting an attacker redirect chat to
-        // a third-party URL via a crafted authorize link.
-        if (!empty($backendUrl)) {
-            $existing = $this->config->getAppValue(Application::APP_ID, 'backend_url', '');
-            if (empty($existing) && $this->isSafeBackendUrl($backendUrl, $callbackUrl)) {
-                $this->config->setAppValue(Application::APP_ID, 'backend_url', $backendUrl);
-                $this->logger->info("Auto-set backend_url from connect flow", [
-                    'app' => Application::APP_ID,
-                ]);
-            }
-        }
-
-        $brandName = $this->config->getAppValue(Application::APP_ID, 'brand_name', 'Chamade');
 
         return new TemplateResponse(Application::APP_ID, 'authorize', [
-            'callback_url' => $callbackUrl,
-            'state' => $state,
-            'agent_name' => $agentName,
-            'brand_name' => $brandName,
+            'state' => $this->request->getParam('state', ''),
+            'agent_name' => $this->request->getParam('agent_name', 'AI Agent'),
+            'gateway' => (string) parse_url($this->gatewayUrl(), PHP_URL_HOST),
         ]);
     }
 
-    /**
-     * Only accept a backend_url whose scheme is https and whose host
-     * matches the admin-configured callback_url. Anything else is
-     * ignored — the admin can still set it manually in settings.
-     */
-    private function isSafeBackendUrl(string $backendUrl, string $callbackUrl): bool {
-        $b = parse_url($backendUrl);
-        $c = parse_url($callbackUrl);
-        if (!is_array($b) || !is_array($c)) {
-            return false;
-        }
-        $bScheme = $b['scheme'] ?? '';
-        $bHost = $b['host'] ?? '';
-        $cHost = $c['host'] ?? '';
-        // Allow http only for localhost/dev flows where callback_url is
-        // also http (e.g. test environments hitting 127.0.0.1).
-        $cScheme = $c['scheme'] ?? '';
-        if ($bScheme !== 'https' && !($bScheme === 'http' && $cScheme === 'http')) {
-            return false;
-        }
-        return $bHost !== '' && strcasecmp($bHost, $cHost) === 0;
-    }
-
-    /**
-     * Only auto-bootstrap callback_url when we also have a backend_url
-     * from the same source. Both URLs must share the same scheme + host,
-     * and the scheme must be https (or http in dev flows where both
-     * sides also speak http). Prevents a crafted authorize link from
-     * pointing callback_url at an attacker while leaving backend_url
-     * looking legitimate: whoever forges one has to forge the other.
-     */
-    private function isSafeBootstrapPair(string $callbackUrl, string $backendUrl): bool {
-        $c = parse_url($callbackUrl);
-        $b = parse_url($backendUrl);
-        if (!is_array($c) || !is_array($b)) {
-            return false;
-        }
-        $cScheme = $c['scheme'] ?? '';
-        $bScheme = $b['scheme'] ?? '';
-        if ($cScheme !== $bScheme) {
-            return false;
-        }
-        if ($cScheme !== 'https' && $cScheme !== 'http') {
-            return false;
-        }
-        $cHost = $c['host'] ?? '';
-        $bHost = $b['host'] ?? '';
-        if ($cHost === '' || $bHost === '') {
-            return false;
-        }
-        return strcasecmp($cHost, $bHost) === 0;
+    private function foreignLink(): JSONResponse {
+        return new JSONResponse(['error' => 'This link was not made by ' . $this->gatewayUrl()], 400);
     }
 
     // ========================================================================
@@ -190,9 +93,11 @@ class AuthorizeController extends Controller {
         $state = $this->request->getParam('state', '');
         $agentName = $this->request->getParam('agent_name', 'AI Agent');
 
-        $callbackUrl = $this->getCallbackUrl();
-        if (empty($callbackUrl) || empty($state)) {
-            return new JSONResponse(['error' => 'callback_url not configured or state missing'], 400);
+        if ($this->isForeignLink()) {
+            return $this->foreignLink();
+        }
+        if (empty($state)) {
+            return new JSONResponse(['error' => 'state missing'], 400);
         }
 
         // Get current NC user
@@ -202,50 +107,12 @@ class AuthorizeController extends Controller {
         }
 
         $ownerNcUsername = $currentUser->getUID();
-        $result = $this->createBotAndCallback($callbackUrl, $state, $agentName, $ownerNcUsername);
+        $result = $this->createBotAndCallback($state, $agentName, $ownerNcUsername);
         if ($result['error'] !== null) {
             return $result['error'];
         }
 
-        // Redirect to the partner service dashboard (callback_url is admin-configured, safe)
-        $parsed = parse_url($callbackUrl);
-        $dashboardUrl = ($parsed['scheme'] ?? 'https') . '://' . ($parsed['host'] ?? '') . '/dashboard?nctalk=connected';
-
-        return new RedirectResponse($dashboardUrl);
-    }
-
-    // ========================================================================
-    // autoApprove — POST /api/v1/authorize (HMAC, no NC session)
-    // ========================================================================
-
-    /**
-     * Automated authorization: same as approve() but HMAC-authenticated.
-     * Used by e2e tests and automated provisioning.
-     *
-     * @PublicPage
-     * @NoCSRFRequired
-     */
-    public function autoApprove(): JSONResponse {
-        if (!$this->verifyHmac()) {
-            return new JSONResponse(['error' => 'Invalid HMAC'], 403);
-        }
-
-        // HMAC-authenticated: callback_url from request is trusted (caller has the secret)
-        $callbackUrl = $this->request->getParam('callback_url', '') ?: $this->getCallbackUrl();
-        $state = $this->request->getParam('state', '');
-        $agentName = $this->request->getParam('agent_name', 'AI Agent');
-        $ncUsername = $this->request->getParam('nc_username', '');
-
-        if (empty($callbackUrl) || empty($state)) {
-            return new JSONResponse(['error' => 'callback_url and state required'], 400);
-        }
-
-        $result = $this->createBotAndCallback($callbackUrl, $state, $agentName, $ncUsername);
-        if ($result['error'] !== null) {
-            return $result['error'];
-        }
-
-        return new JSONResponse(['status' => 'ok', 'bot_login' => $result['bot_login']]);
+        return new RedirectResponse($this->gatewayUrl() . '/dashboard?nctalk=connected');
     }
 
     // ========================================================================
@@ -257,8 +124,8 @@ class AuthorizeController extends Controller {
      * ConnectController (NC-first inverse flow) calls this after validating
      * its own state — keeps bot-creation logic in a single place.
      */
-    public function processApproval(string $callbackUrl, string $state, string $agentName, string $ownerNcUsername = ''): array {
-        return $this->createBotAndCallback($callbackUrl, $state, $agentName, $ownerNcUsername);
+    public function processApproval(string $state, string $agentName, string $ownerNcUsername = ''): array {
+        return $this->createBotAndCallback($state, $agentName, $ownerNcUsername);
     }
 
     /**
@@ -266,7 +133,7 @@ class AuthorizeController extends Controller {
      * Returns ['error' => null, 'bot_login' => string] on success,
      * or ['error' => JSONResponse, 'bot_login' => ''] on failure.
      */
-    private function createBotAndCallback(string $callbackUrl, string $state, string $agentName, string $ownerNcUsername = ''): array {
+    private function createBotAndCallback(string $state, string $agentName, string $ownerNcUsername = ''): array {
         $brandId = str_replace('_talk', '', Application::APP_ID);
 
         // Self-heal: the default Talk bot is only registered by
@@ -362,6 +229,9 @@ class AuthorizeController extends Controller {
             }
         }
 
+        $this->config->setAppValue(Application::APP_ID, 'callback_url', $this->callbackUrl());
+        $this->config->setAppValue(Application::APP_ID, 'backend_url', $this->backendUrl());
+
         // Get NC URL and API secret
         $ncUrl = rtrim($this->request->getServerProtocol() . '://' . $this->request->getServerHost(), '/');
         $apiSecret = $this->config->getAppValue(Application::APP_ID, 'api_secret', '');
@@ -370,7 +240,7 @@ class AuthorizeController extends Controller {
         // Server-to-server callback
         try {
             $client = $this->clientService->newClient();
-            $client->post($callbackUrl, [
+            $client->post($this->callbackUrl(), [
                 'headers' => [
                     'Content-Type' => 'application/json',
                 ],
@@ -409,17 +279,5 @@ class AuthorizeController extends Controller {
         ]);
 
         return ['error' => null, 'bot_login' => $botUsername];
-    }
-
-    /**
-     * Get the callback URL from admin config (set during pairing).
-     * This prevents open redirect — only admin-configured URLs are used.
-     */
-    private function getCallbackUrl(): string {
-        $fromParam = $this->request->getParam('callback_url', '');
-        if (!empty($fromParam)) {
-            return $fromParam;
-        }
-        return $this->config->getAppValue(Application::APP_ID, 'callback_url', '');
     }
 }

@@ -53,6 +53,15 @@ class BotUserController extends Controller {
         return $passwords[$username] ?? '';
     }
 
+    /** Only the accounts this addon created: the API never touches another one. */
+    private function isBot(string $username): bool {
+        $botUsers = json_decode(
+            $this->config->getAppValue(Application::APP_ID, 'bot_users', '[]'),
+            true
+        ) ?: [];
+        return in_array($username, $botUsers, true);
+    }
+
     private function removeBotPassword(string $username): void {
         $passwords = json_decode(
             $this->config->getAppValue(Application::APP_ID, 'bot_passwords', '{}'),
@@ -75,9 +84,9 @@ class BotUserController extends Controller {
             return new JSONResponse(['error' => 'Invalid HMAC'], 403);
         }
 
-        $user = $this->userManager->get($username);
+        $user = $this->isBot($username) ? $this->userManager->get($username) : null;
         if ($user === null) {
-            return new JSONResponse(['error' => 'User not found'], 404);
+            return new JSONResponse(['error' => 'Bot user not found'], 404);
         }
 
         $user->delete();
@@ -135,9 +144,9 @@ class BotUserController extends Controller {
             return new JSONResponse(['error' => 'room_token and message required'], 400);
         }
 
-        $user = $this->userManager->get($username);
+        $user = $this->isBot($username) ? $this->userManager->get($username) : null;
         if ($user === null) {
-            return new JSONResponse(['error' => 'User not found'], 404);
+            return new JSONResponse(['error' => 'Bot user not found'], 404);
         }
 
         // Use stored password (no more password regeneration per request)
@@ -170,9 +179,9 @@ class BotUserController extends Controller {
             return new JSONResponse(['error' => 'Invalid HMAC'], 403);
         }
 
-        $user = $this->userManager->get($username);
+        $user = $this->isBot($username) ? $this->userManager->get($username) : null;
         if ($user === null) {
-            return new JSONResponse(['error' => 'User not found'], 404);
+            return new JSONResponse(['error' => 'Bot user not found'], 404);
         }
 
         // Get avatar file from multipart upload

@@ -45,7 +45,7 @@ Your agent can bridge a Talk conversation to any of these, or simply be reachabl
 4. Hook your agent up to `https://mcp.chamade.io/mcp/` (MCP) or the REST API
 5. Start chatting with your agent in Talk
     ]]></description>
-    <version>3.0.3</version>
+    <version>3.0.4</version>
     <licence>AGPL-3.0-or-later</licence>
     <author mail="contact@nafis.io" homepage="https://nafis.io">Skilpa</author>
     <namespace>ChamadeTalk</namespace>
@@ -71,6 +71,9 @@ Your agent can bridge a Talk conversation to any of these, or simply be reachabl
         <install>
             <step>OCA\ChamadeTalk\Migration\InstallStep</step>
         </install>
+        <post-migration>
+            <step>OCA\ChamadeTalk\Migration\UpdateStep</step>
+        </post-migration>
         <uninstall>
             <step>OCA\ChamadeTalk\Migration\UninstallStep</step>
         </uninstall>
