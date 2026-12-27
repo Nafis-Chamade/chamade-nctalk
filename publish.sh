@@ -253,7 +253,8 @@ echo "  Archive:   $TARBALL (sha256 $(sha256sum "$TARBALL" | cut -d' ' -f1))"
 echo "  Signature: $TARBALL.sig"
 
 if ! $PUSH; then
-    echo "Nothing published. Try this archive on a Nextcloud, then run: ./publish.sh --push"
+    echo "Nothing published. Try this archive on a Nextcloud, then run:"
+    echo "  NCTALK_SOURCE=$MQSR_SRC ./publish.sh --push"
     exit 0
 fi
 

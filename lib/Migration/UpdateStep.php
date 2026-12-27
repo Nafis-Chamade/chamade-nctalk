@@ -43,7 +43,12 @@ class UpdateStep implements IRepairStep {
             }
         }
         if ($this->config->getAppValue(Application::APP_ID, 'api_secret_since', '') === '') {
-            $this->uninstall->run($output);  // Signs its goodbye with the old secret.
+            try {
+                $this->uninstall->run($output);  // Signs its goodbye with the old secret.
+            } catch (\Throwable $e) {
+                $output->warning('The old bots were not all removed: ' . $e->getMessage());
+            }
+            // Whatever happened above, the old secret stops here: this step is never run again.
             $this->config->deleteAppValue(Application::APP_ID, 'api_secret');
             $this->install->run($output);
         }

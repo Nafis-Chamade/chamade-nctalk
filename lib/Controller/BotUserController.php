@@ -59,7 +59,8 @@ class BotUserController extends Controller {
             $this->config->getAppValue(Application::APP_ID, 'bot_users', '[]'),
             true
         ) ?: [];
-        return in_array($username, $botUsers, true);
+        return str_starts_with($username, str_replace('_talk', '', Application::APP_ID) . '-bot-')
+            && in_array($username, $botUsers, true);
     }
 
     private function removeBotPassword(string $username): void {

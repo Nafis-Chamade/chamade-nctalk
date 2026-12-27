@@ -9,6 +9,7 @@ use OCA\ChamadeTalk\Service\BackendWebhookClient;
 use OCA\ChamadeTalk\Service\BotService;
 use OCP\IConfig;
 use OCP\IGroupManager;
+use OCP\IUser;
 use OCP\IUserManager;
 use OCP\IURLGenerator;
 use OCP\Migration\IOutput;
@@ -89,6 +90,9 @@ class UninstallStep implements IRepairStep {
     }
 
     private function deleteBotUsers(IOutput $output): void {
+        $brandId = str_replace('_talk', '', Application::APP_ID);
+        $prefix = $brandId . '-bot-';  // Every bot of every version is named so: no other account is ever deleted.
+
         // Delete bot users tracked in appconfig
         $botUsers = json_decode(
             $this->config->getAppValue(Application::APP_ID, 'bot_users', '[]'),
@@ -98,19 +102,23 @@ class UninstallStep implements IRepairStep {
         $deleted = 0;
         foreach ($botUsers as $username) {
             $user = $this->userManager->get($username);
-            if ($user !== null && $user->delete()) {
-                $deleted++;
+            if ($user === null) {
+                continue;
             }
+            if (!str_starts_with($user->getUID(), $prefix)) {
+                $output->warning("Kept {$username}: this account is not one of our bots");
+                continue;
+            }
+            $deleted += $this->deleteBot($user, $output);
         }
 
         // Also iterate the bot group (catches stragglers missed in appconfig)
-        $brandId = str_replace('_talk', '', Application::APP_ID);
         $groupId = $brandId . '-bots';
         $group = $this->groupManager->get($groupId);
         if ($group !== null) {
             foreach ($group->getUsers() as $user) {
-                if (str_starts_with($user->getUID(), $brandId . '-bot-') && $user->delete()) {
-                    $deleted++;
+                if (str_starts_with($user->getUID(), $prefix)) {
+                    $deleted += $this->deleteBot($user, $output);
                 }
             }
             $this->groupManager->get($groupId)?->delete();
@@ -121,6 +129,20 @@ class UninstallStep implements IRepairStep {
         } else {
             $output->info('No bot users to delete');
         }
+    }
+
+    /** One account that cannot be deleted does not stop the others, nor what comes after them. */
+    private function deleteBot(IUser $user, IOutput $output): int {
+        try {
+            if ($user->delete()) {
+                return 1;
+            }
+            $reason = 'refused';
+        } catch (\Throwable $e) {
+            $reason = $e->getMessage();
+        }
+        $output->warning("Delete the account {$user->getUID()} by hand: {$reason}");
+        return 0;
     }
 
     /**
