@@ -3,6 +3,18 @@
 All notable changes to this project will be documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/).
 
+## [4.0.0]
+
+### Changed
+- **Works with the new Chamade.** An administrator connects from **Settings → Talk**, signs in to Chamade, chooses the agent that answers, then allows the bot on this Nextcloud.
+- **Files, both ways**, in one-to-one conversations. A file the agent sends is put in the bot's own folder and shared into the conversation.
+- Each bot is a Nextcloud user of its own, with its own secret. Several bots can live on one Nextcloud.
+- Nextcloud 31 to 35, with Talk 21 or later.
+
+### Removed
+- The update deletes the bots of version 3 and their secrets: connect again from **Settings → Talk**.
+- Group conversations, calls and end-to-end encryption, which version 3 offered, are not in this version.
+
 ## [3.0.4] — 2026-12-27
 
 ### Security

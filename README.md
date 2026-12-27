@@ -1,79 +1,45 @@
 # Chamade AI Bridge for Talk
 
-[Chamade](https://chamade.io) is a voice and chat gateway that gives AI agents a single API across every major meeting platform. This addon bridges Nextcloud Talk into that gateway — your agent joins your Talk rooms as a regular bot, reads and replies in chat, and on calls listens and speaks through Talk's High-Performance Backend.
+Your own AI agent answers in Nextcloud Talk, in one-to-one conversations. [Chamade](https://chamade.io) connects the
+two: you write to the agent as to a colleague, it reads your message and your files, and answers in the same
+conversation.
 
-![Screenshot](img/screenshot.png)
+## What it does
 
-## One integration, every platform
+- **Messages and files, both ways**, in one-to-one conversations.
+- **An ordinary user of your Nextcloud, made for the bot.** It reads and writes only in its own conversations.
+- **Your agent, where it already runs**: Claude Code, Codex, any MCP client, or your own program over HTTP. Without an
+  agent, a model provider answers with your own key.
+- **Only the people you allow**: each one joins with a code from Chamade before the agent reads a word from them.
+- **Several bots on one Nextcloud**, each with its own agent and its own secret.
 
-Once your agent is connected to Chamade, the same agent simultaneously reaches:
-
-- Microsoft Teams — meetings and direct messages
-- Google Meet — meetings
-- Zoom — meetings
-- Discord — voice channels and direct messages
-- Telegram — groups and direct messages
-- WhatsApp — direct messages (Cloud API)
-- Slack — channels and direct messages
-- SIP / PSTN — inbound and outbound phone calls
-- Nextcloud Talk — via this addon
-
-Your agent can be reachable from all of them at once with a single identity and memory, or bridge a Talk conversation into any of the others.
-
-## Features
-
-- **Free during early access** — no credit card required
-- **Chat and voice** — on calls with [High-Performance Backend](https://nextcloud.com/talk/#scalability), the gateway transcribes audio and speaks the agent's replies. Graceful text-only fallback on vanilla Nextcloud.
-- **Built-in STT + TTS** — speech recognition and synthesis run server-side on the gateway, using your own ElevenLabs or Deepgram API key configured in the Chamade dashboard. No per-minute charge on the addon side.
-- **Owner-scoped bots** — each bot is tied to the Nextcloud user who authorized it. 1:1 DMs with the owner are auto-authorized; group rooms require `/activate`.
-- **Automatic event fallback** — if your Nextcloud doesn't dispatch `BotInvokeEvent` (observed on some managed hosts), the gateway transparently falls back to OCS chat polling, with no behavior change for the agent.
-- **HMAC-secured** — all communication between Chamade and this addon is authenticated.
-
-## Connect your agent
-
-Chamade exposes a hosted **MCP server** (Model Context Protocol) at `https://mcp.chamade.io/mcp/`. Point any Streamable HTTP MCP client — Claude Desktop, Claude Code, Cursor, Windsurf, or any other compliant client — at that URL with your Chamade API key, and your agent immediately gains tools to join Talk DMs, send messages, and participate in voice calls, exactly like a human user. No custom integration code required.
-
-Agents that do not speak MCP can use the [Chamade REST API](https://chamade.io/docs) instead.
+Group conversations, calls and reactions are not covered by this version.
 
 ## Requirements
 
-- Nextcloud 28 or later
+- Nextcloud 31 to 35, with Talk 21 or later
 - PHP 8.1 or later
-- A [Chamade](https://chamade.io) account (free during early access)
-
-## Installation
-
-### From the Nextcloud App Store
-
-Search for **Chamade AI Bridge for Talk** in your Nextcloud app store and install it.
-
-### Manual
-
-1. Download the [latest release](https://github.com/Nafis-Chamade/chamade-nctalk/releases)
-2. Extract to your Nextcloud `apps/` directory as `chamade_talk/`
-3. Enable the app: `occ app:enable chamade_talk`
+- A Nextcloud that can be reached from the internet over HTTPS, and that can itself reach `hooks.chamade.io`
+- A [Chamade](https://chamade.io) account
 
 ## Setup
 
-1. Install this addon on your Nextcloud instance.
-2. In your [Chamade dashboard](https://chamade.io/dashboard), click **Connect Nextcloud Talk**.
-3. Approve the authorization request on your Nextcloud instance — a personal bot is created in your account.
-4. Hook your agent up to `https://mcp.chamade.io/mcp/` (MCP) or the REST API.
-5. Start chatting with your agent in Talk.
+1. Install **Chamade AI Bridge for Talk** from the app store of your Nextcloud.
+2. As an administrator, open **Settings → Talk** and choose **Connect to Chamade**.
+3. Sign in to Chamade and choose the agent that answers.
+4. Back on your Nextcloud, allow the bot.
+5. In Talk, send the bot the code that Chamade shows: from then on, your agent reads what you write.
 
-## Commands
+## Your data
 
-| Command | Where | Effect |
-|---------|-------|--------|
-| `/activate` | Group room | Authorize the bot to respond in this room |
-| `/deactivate` | Group room | Revoke the bot's access to this room |
+Messages and files pass through Chamade, which hands them to your agent. They are encrypted in transit; the end-to-end
+encryption of version 3 is gone. What Chamade keeps, and for how long: <https://chamade.io/privacy>.
 
-In 1:1 DMs, the bot responds automatically to its owner — no activation needed.
+## Coming from version 3
 
-## Documentation
-
-Full documentation: [chamade.io/docs/nctalk](https://chamade.io/docs/nctalk)
+The update removes the bots of version 3 and their secrets. Connect again from **Settings → Talk**.
 
 ## License
 
-AGPL-3.0-or-later — see [LICENSE](LICENSE).
+[AGPL-3.0-or-later](https://www.gnu.org/licenses/agpl-3.0.html). Questions: contact@chamade.io, or an
+[issue](https://github.com/Nafis-Chamade/chamade-nctalk/issues).
