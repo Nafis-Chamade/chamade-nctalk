@@ -1,18 +1,20 @@
 #!/bin/bash
 # Publish chamade-nctalk from the Maquisard addon source.
 #
-# One command does everything up to the App Store submission:
+# Without option, nothing leaves this machine:
 #   1. Sync from the Maquisard source → Chamade branding + cleanup
 #   2. Validate (branding leaks, dead code, private URLs, missing classes)
-#   3. Commit, tag vX.Y.Z and push the public mirror (GitHub)
-#   4. Build the App Store archive outside the repo, sign it and verify the
-#      signature against the App Store certificate
+#   3. Commit, build the App Store archive from that commit outside the repo,
+#      sign it and verify the signature against the App Store certificate
+# With --push, once that archive has been tried on a real Nextcloud:
+#   4. Build it again, refuse any difference, tag vX.Y.Z and push the public
+#      mirror (GitHub)
 #
 # Hosting the archive at its download URL and submitting the release on
 # apps.nextcloud.com stay manual (the script prints both steps).
 #
 # Usage:
-#   ./publish.sh [--dry-run]
+#   ./publish.sh [--dry-run | --push]
 #
 # Environment:
 #   NCTALK_SOURCE       addon source (default: Maquisard main checkout). Point it
@@ -34,10 +36,13 @@ MQSR_SRC="${NCTALK_SOURCE:-/srv/apps/chamade-maquisard/services/nextcloudtalk}"
 DIST_DIR="${NCTALK_DIST:-$HOME/chamade-nctalk-dist}"
 CERT_DIR="${NCTALK_CERT_DIR:-/srv/apps/chamade/legacy/addons/nctalk/certs}"
 DRY_RUN=false
-
-if [[ "${1:-}" == "--dry-run" ]]; then
-    DRY_RUN=true
-fi
+PUSH=false
+case "${1:-}" in
+    "") ;;
+    --dry-run) DRY_RUN=true ;;
+    --push) PUSH=true ;;
+    *) echo "usage: ./publish.sh [--dry-run | --push]"; exit 2 ;;
+esac
 
 if [[ ! -d "$MQSR_SRC" ]]; then
     echo "ERROR: Maquisard source not found at $MQSR_SRC"
@@ -180,7 +185,7 @@ PRIVATE=$(grep -rnE "codeberg.org/skilpa/(maquisard|chamade)|github.com/Nafis-Ch
 MISSING=$(cd "$SCRIPT_DIR" && python3 -I - <<'PY'
 import glob, os, re
 refs = set()
-for f in glob.glob('lib/**/*.php', recursive=True) + glob.glob('templates/*.php') + ['appinfo/routes.php']:
+for f in glob.glob('lib/**/*.php', recursive=True) + glob.glob('templates/*.php') + ['appinfo/routes.php', 'appinfo/info.xml']:
     src = open(f).read()
     refs |= set(re.findall(r'OCA\\ChamadeTalk\\((?:[A-Za-z0-9]+\\)*[A-Z][A-Za-z0-9]*)\b', src))
     for name in re.findall(r"'name'\s*=>\s*'([A-Za-z0-9_]+)#", src):
@@ -193,6 +198,13 @@ PY
 )
 [[ -n "$MISSING" ]] && echo "ERROR: Classes referenced but not packaged: $MISSING" && ERRORS=$((ERRORS + 1))
 
+# A repair step that info.xml (kept by hand) does not name would never run, without any error.
+for f in "$SCRIPT_DIR"/lib/Migration/*.php; do
+    step=$(basename "$f" .php)
+    grep -q "<step>OCA\\\\ChamadeTalk\\\\Migration\\\\$step</step>" "$SCRIPT_DIR/appinfo/info.xml" \
+        || { echo "ERROR: info.xml does not run $step"; ERRORS=$((ERRORS + 1)); }
+done
+
 if [[ $ERRORS -gt 0 ]]; then
     echo "FAILED: $ERRORS validation error(s)."
     exit 1
@@ -203,7 +215,6 @@ echo "Validation OK ✓"
 cd "$SCRIPT_DIR"
 if git diff --quiet HEAD 2>/dev/null; then
     echo "No changes in addon source."
-    # Still rebuild tar.gz in case it's missing
 fi
 
 if $DRY_RUN; then
@@ -212,14 +223,41 @@ if $DRY_RUN; then
     exit 0
 fi
 
-# ── Step 8: Commit, tag + push public repo ──
-GIT_PUSH_SSH="ssh -i ~/.ssh/github_nctalk -o IdentitiesOnly=yes"
-if ! git diff --quiet HEAD 2>/dev/null || [[ -n "$(git status --porcelain)" ]]; then
+# ── Step 8: Commit ──
+if [[ -n "$(git status --porcelain)" ]]; then
     git add -A
     git -c user.name="Skilpa" -c user.email="contact@nafis.io" \
         commit -m "Update chamade_talk to v${MQSR_VERSION}" -m "Synced from the Maquisard addon source."
 fi
 TAG="v${MQSR_VERSION}"
+TARBALL="$DIST_DIR/chamade_talk-${MQSR_VERSION}.tar.gz"
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+
+# ── Step 9: Build the App Store archive from the commit ──
+# The NC App Store validator requires exactly one top-level directory inside the archive: the app id.
+# The same commit always gives the same bytes, so `--push` can prove that it publishes what was tried.
+git archive --format=tar --prefix=chamade_talk/ HEAD -- . ':!publish.sh' | gzip -n > "$WORK/built.tar.gz"
+if [[ -e "$TARBALL" ]]; then
+    cmp "$WORK/built.tar.gz" "$TARBALL" || { echo "ERROR: $TARBALL is not this commit; a published version is never rebuilt"; exit 1; }
+else
+    mkdir -p "$DIST_DIR"
+    cp "$WORK/built.tar.gz" "$TARBALL"
+    openssl dgst -sha512 -sign "$CERT_DIR/chamade_talk.key" "$TARBALL" | openssl base64 -A > "$TARBALL.sig"
+fi
+openssl base64 -d -A -in "$TARBALL.sig" > "$WORK/sig.bin"
+openssl x509 -pubkey -noout -in "$CERT_DIR/chamade_talk.crt" > "$WORK/pub.pem"
+openssl dgst -sha512 -verify "$WORK/pub.pem" -signature "$WORK/sig.bin" "$TARBALL"
+echo "  Commit:    $(git rev-parse HEAD)"
+echo "  Archive:   $TARBALL (sha256 $(sha256sum "$TARBALL" | cut -d' ' -f1))"
+echo "  Signature: $TARBALL.sig"
+
+if ! $PUSH; then
+    echo "Nothing published. Try this archive on a Nextcloud, then run: ./publish.sh --push"
+    exit 0
+fi
+
+# ── Step 10: Tag + push the public mirror ──
 if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
     [[ "$(git rev-list -n1 "$TAG")" == "$(git rev-parse HEAD)" ]] \
         || { echo "ERROR: tag $TAG already exists on another commit — bump the version"; exit 1; }
@@ -227,39 +265,8 @@ else
     git -c user.name="Skilpa" -c user.email="contact@nafis.io" \
         tag -a "$TAG" -m "chamade_talk $TAG"
 fi
-GIT_SSH_COMMAND="$GIT_PUSH_SSH" git push origin HEAD "$TAG"
-echo "Pushed main + $TAG to GitHub ✓"
-
-# ── Step 9: Build the App Store archive ──
-# The NC App Store validator requires exactly one top-level directory
-# inside the archive — the app id. Stage the source into a temp dir named
-# chamade_talk/ and tar from the parent so the app id is the single
-# top-level entry with no siblings.
-TARBALL="chamade_talk-${MQSR_VERSION}.tar.gz"
-mkdir -p "$DIST_DIR"
-[[ -e "$DIST_DIR/$TARBALL" ]] && { echo "ERROR: $DIST_DIR/$TARBALL already exists — a published version is never rebuilt"; exit 1; }
-STAGING=$(mktemp -d)
-trap 'rm -rf "$STAGING"' EXIT
-cp -a "$SCRIPT_DIR" "$STAGING/chamade_talk"
-rm -rf "$STAGING/chamade_talk/.git" \
-       "$STAGING/chamade_talk/publish.sh"
-find "$STAGING/chamade_talk" -maxdepth 1 -name '*.tar.gz' -delete
-tar czf "$DIST_DIR/$TARBALL" -C "$STAGING" chamade_talk
-echo "Built $DIST_DIR/$TARBALL ✓"
-
-# ── Step 10: Sign + verify ──
-openssl dgst -sha512 -sign "$CERT_DIR/chamade_talk.key" "$DIST_DIR/$TARBALL" \
-    | openssl base64 -A > "$DIST_DIR/$TARBALL.sig"
-openssl base64 -d -A -in "$DIST_DIR/$TARBALL.sig" > "$STAGING/sig.bin"
-openssl x509 -pubkey -noout -in "$CERT_DIR/chamade_talk.crt" > "$STAGING/pub.pem"
-openssl dgst -sha512 -verify "$STAGING/pub.pem" -signature "$STAGING/sig.bin" "$DIST_DIR/$TARBALL"
-echo "Signed $DIST_DIR/$TARBALL.sig ✓"
-
-echo ""
-echo "=== Done: chamade_talk v${MQSR_VERSION} ==="
-echo "  GitHub:    https://github.com/Nafis-Chamade/chamade-nctalk/tree/$TAG"
-echo "  Archive:   $DIST_DIR/$TARBALL (sha256 $(sha256sum "$DIST_DIR/$TARBALL" | cut -d' ' -f1))"
-echo "  Signature: $DIST_DIR/$TARBALL.sig"
+GIT_SSH_COMMAND="ssh -i ~/.ssh/github_nctalk -o IdentitiesOnly=yes" git push origin HEAD "$TAG"
+echo "Pushed main + $TAG: https://github.com/Nafis-Chamade/chamade-nctalk/tree/$TAG"
 echo ""
 echo "Manual steps:"
 echo "  1. Host the archive at its public download URL, byte for byte (never overwrite a published URL)."
