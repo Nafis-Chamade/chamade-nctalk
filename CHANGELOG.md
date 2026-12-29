@@ -3,6 +3,11 @@
 All notable changes to this project will be documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/).
 
+## [4.0.1] — 2026-12-29
+
+### Fixed
+- The app store shows the picture of the app again. Nothing else changes.
+
 ## [4.0.0] — 2026-12-29
 
 ### Changed

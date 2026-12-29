@@ -110,6 +110,9 @@ for f in "$SCRIPT_DIR"/lib/Migration/*.php; do
         || { echo "ERROR: info.xml does not run $step"; ERRORS=$((ERRORS + 1)); }
 done
 
+grep -q "<screenshot" "$SCRIPT_DIR/appinfo/info.xml" \
+    || { echo "ERROR: info.xml names no picture for the App Store"; ERRORS=$((ERRORS + 1)); }
+
 grep -q "^## \[$MQSR_VERSION\]" "$SCRIPT_DIR/CHANGELOG.md" \
     || { echo "ERROR: CHANGELOG.md says nothing of $MQSR_VERSION"; ERRORS=$((ERRORS + 1)); }
 
