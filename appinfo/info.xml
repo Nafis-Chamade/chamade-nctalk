@@ -27,7 +27,7 @@ Group conversations, calls and reactions are not covered by this version.
 - Messages and files pass through Chamade, which hands them to your agent. They are encrypted in transit; the end-to-end encryption of version 3 is gone.
 - Coming from version 3: the update removes its bots and their secrets. Connect again from **Settings → Talk**.
     ]]></description>
-    <version>4.0.0</version>
+    <version>4.0.1</version>
     <licence>AGPL-3.0-or-later</licence>
     <author mail="contact@chamade.io" homepage="https://nafis.io">Nafis</author>
     <namespace>ChamadeTalk</namespace>
@@ -36,6 +36,7 @@ Group conversations, calls and reactions are not covered by this version.
     <website>https://chamade.io</website>
     <bugs>https://github.com/Nafis-Chamade/chamade-nctalk/issues</bugs>
     <repository type="git">https://github.com/Nafis-Chamade/chamade-nctalk.git</repository>
+    <screenshot small-thumbnail="https://raw.githubusercontent.com/Nafis-Chamade/chamade-nctalk/main/img/app.png">https://raw.githubusercontent.com/Nafis-Chamade/chamade-nctalk/main/img/screenshot.png</screenshot>
     <documentation>
         <admin>https://chamade.io/docs/nctalk</admin>
     </documentation>
