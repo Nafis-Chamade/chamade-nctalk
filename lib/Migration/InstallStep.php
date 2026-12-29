@@ -14,12 +14,7 @@ use Psr\Log\LoggerInterface;
 /**
  * Installation step — runs on app:enable.
  *
- * 1. Ensure API secret exists
- * 2. Register default bot via BotInstallEvent
- *
- * The bot_id is discovered lazily when the bot first handles a
- * BotInvokeEvent (the event carries the bot ID). We store it in
- * appconfig at that point. This avoids depending on BotServerMapper.
+ * Register the default bot via BotInstallEvent.
  */
 class InstallStep implements IRepairStep {
 
@@ -35,21 +30,7 @@ class InstallStep implements IRepairStep {
     }
 
     public function run(IOutput $output): void {
-        $this->ensureApiSecret($output);
         $this->ensureDefaultBot($output);
-    }
-
-    private function ensureApiSecret(IOutput $output): void {
-        $existing = $this->config->getAppValue(Application::APP_ID, 'api_secret', '');
-        if (!empty($existing)) {
-            $output->info('API secret already exists');
-            return;
-        }
-
-        $secret = bin2hex(random_bytes(32));
-        $this->config->setAppValue(Application::APP_ID, 'api_secret', $secret);
-        $this->config->setAppValue(Application::APP_ID, 'api_secret_since', '3.0.4');
-        $output->info('Generated API secret');
     }
 
     private function ensureDefaultBot(IOutput $output): void {

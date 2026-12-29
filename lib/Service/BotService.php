@@ -94,7 +94,7 @@ class BotService {
             $name,
             $secret,
             self::BOT_URL,
-            "Cross-platform meeting bridge",
+            "Direct text messaging",
             4 | 2, // FEATURE_EVENT | FEATURE_RESPONSE
         );
         $this->dispatcher->dispatchTyped($event);
@@ -126,15 +126,9 @@ class BotService {
             return;
         }
 
-        try {
-            $event = new BotUninstallEvent($secret, self::BOT_URL);
-            $this->dispatcher->dispatchTyped($event);
-            $this->logger->info("Bot uninstalled", ['app' => Application::APP_ID]);
-        } catch (\Exception $e) {
-            $this->logger->warning("Bot uninstall failed: " . $e->getMessage(), [
-                'app' => Application::APP_ID,
-            ]);
-        }
+        $event = new BotUninstallEvent($secret, self::BOT_URL);
+        $this->dispatcher->dispatchTyped($event);
+        $this->logger->info('Bot uninstalled', ['app' => Application::APP_ID]);
     }
 
     /**

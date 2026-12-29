@@ -1,37 +1,15 @@
 <?php
 /** @var array $_ */
-style('core', 'server');
+/** @var \OCP\IL10N $l */
+$urls = \OCP\Server::get(\OCP\IURLGenerator::class);
 ?>
-
-<div id="authorize-page" style="max-width: 500px; margin: 60px auto; padding: 30px; background: var(--color-main-background); border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.1);">
-    <h2 style="margin-bottom: 20px; text-align: center;">
-        <?php p($l->t('Authorize %s', [$_['agent_name']])); ?>
-    </h2>
-
-    <p style="margin-bottom: 24px; text-align: center; color: var(--color-text-maxcontrast);">
-        <strong><?php p($_['agent_name']); ?></strong>
-        <?php p($l->t('wants to connect to your Nextcloud Talk.')); ?>
-    </p>
-
-    <p style="margin-bottom: 24px; text-align: center; font-size: 0.9em; color: var(--color-text-maxcontrast);">
-        <?php p($l->t('A bot account will be created to join Talk conversations.')); ?>
-    </p>
-
-    <p style="margin-bottom: 24px; text-align: center; font-size: 0.9em; color: var(--color-text-maxcontrast);">
-        <?php p($l->t('Its credentials are sent to %s.', [$_['gateway']])); ?>
-    </p>
-
-    <form method="POST" action="<?php print_unescaped(\OCP\Server::get(\OCP\IURLGenerator::class)->linkToRoute(
-        \OCA\ChamadeTalk\AppInfo\Application::APP_ID . '.authorize.approve'
-    )); ?>">
+<div class="guest-box">
+    <h2><?php p($l->t('Allow Chamade')); ?></h2>
+    <p><?php p($l->t('Nextcloud creates a user for the bot and gives its password to %s. The bot reads and writes only in its own conversations.', [$_['instance_origin']])); ?></p>
+    <p><?php p($l->t('Go on only if you have just asked for this in Chamade: the bot answers for the Chamade account that made this link.')); ?></p>
+    <form method="POST" action="<?php p($urls->linkToRoute(\OCA\ChamadeTalk\AppInfo\Application::APP_ID . '.authorize.approve')); ?>">
         <input type="hidden" name="requesttoken" value="<?php p($_['requesttoken']); ?>">
         <input type="hidden" name="state" value="<?php p($_['state']); ?>">
-        <input type="hidden" name="agent_name" value="<?php p($_['agent_name']); ?>">
-
-        <div style="display: flex; gap: 12px; justify-content: center; margin-top: 24px;">
-            <button type="submit" class="primary" style="padding: 10px 32px; font-size: 1em;">
-                <?php p($l->t('Authorize')); ?>
-            </button>
-        </div>
+        <button type="submit" class="primary"><?php p($l->t('Create the bot')); ?></button>
     </form>
 </div>

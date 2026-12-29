@@ -1,70 +1,23 @@
 <?php
-
 declare(strict_types=1);
 
 namespace OCA\ChamadeTalk\Settings;
 
 use OCA\ChamadeTalk\AppInfo\Application;
-use OCA\ChamadeTalk\Service\E2eeService;
-use OCA\ChamadeTalk\Traits\Gateway;
-use OCP\App\IAppManager;
+use OCA\ChamadeTalk\Service\AddonConfig;
 use OCP\AppFramework\Http\TemplateResponse;
-use OCP\IConfig;
 use OCP\Settings\ISettings;
 
-/**
- * Admin settings — displayed in NC admin > Talk section.
- *
- * As of v2.5.0 this page is diagnostic-only: no editable fields. All
- * pairing state (backend_url, callback_url, api_secret) is set
- * authoritatively by the NC-first inverse OAuth flow (see
- * ConnectController). The one action exposed here is the "Connect to
- * Chamade" button that initiates that flow.
- */
 class AdminSettings implements ISettings {
-
-    use Gateway;
-
-    public function __construct(
-        private IConfig $config,
-        private IAppManager $appManager,
-        private E2eeService $e2ee,
-    ) {
-    }
+    public function __construct(private AddonConfig $addon) {}
 
     public function getForm(): TemplateResponse {
-        $botRegistered = !empty($this->config->getAppValue(Application::APP_ID, 'default_bot_secret', ''));
-        $callbackUrl = $this->config->getAppValue(Application::APP_ID, 'callback_url', '');
-        $backendUrl = $this->config->getAppValue(Application::APP_ID, 'backend_url', '');
-        $apiSecret = $this->config->getAppValue(Application::APP_ID, 'api_secret', '');
-        $isPaired = $callbackUrl !== '' && $backendUrl !== '';
-
-        // E2EE admin actions (toggle / regenerate / add-device / remove)
-        // are driven by js/settings.js. Without this addScript call the
-        // buttons render but stay inert.
-        \OCP\Util::addScript(Application::APP_ID, 'settings');
-
         return new TemplateResponse(Application::APP_ID, 'settings', [
-            'has_bot' => $botRegistered,
-            'is_paired' => $isPaired,
-            'backend_url' => $backendUrl,
-            'api_secret' => $apiSecret,
-            'gateway_url' => $this->gatewayUrl(),
-            'app_id' => Application::APP_ID,
-            'e2ee_available' => $this->e2ee->isAvailable(),
-            'e2ee_enabled' => $this->e2ee->isEnabled(),
-            'e2ee_pubkey_b64' => $this->e2ee->getAddonPubkeyB64(),
-            'e2ee_device_id' => $this->e2ee->getAddonDeviceId(),
-            'e2ee_fingerprint' => $this->e2ee->getAddonFingerprint(),
-            'e2ee_devices' => $this->e2ee->listDevices(),
+            'instance_origin' => $this->addon->origin(),
+            'start_url' => $this->addon->startUrl(),
         ]);
     }
 
-    public function getSection(): string {
-        return 'talk';
-    }
-
-    public function getPriority(): int {
-        return 90;
-    }
+    public function getSection(): string { return 'talk'; }
+    public function getPriority(): int { return 90; }
 }
